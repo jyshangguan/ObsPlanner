@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import math
 import threading
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
+from astroquery.ipac.ned import Ned
 from astroquery.simbad import Simbad
 from astroquery.simbad import conf as simbad_conf
 
@@ -19,6 +21,7 @@ SIMBAD_BACKUP_SERVERS = ("simbad.cfa.harvard.edu",)
 #: one. pyvo submits TAP queries without a request timeout, so a
 #: hanging server would otherwise block resolution forever.
 SIMBAD_QUERY_TIMEOUT = 60.0
+NED_QUERY_TIMEOUT = 60.0
 
 
 class TargetResolutionError(ValueError):
@@ -130,8 +133,36 @@ def _query_simbad(name: str) -> Table:
     ) from last_error
 
 
-def resolve_target(name: str) -> Target:
-    """Resolve a target name with SIMBAD.
+def _resolve_ned(name: str) -> Target:
+    """Resolve an object name using NED's equatorial J2000 coordinates."""
+    try:
+        result = _run_with_timeout(lambda: Ned.query_object(name), NED_QUERY_TIMEOUT)
+    except Exception as exc:
+        raise TargetResolutionError(
+            f"NED search failed for “{name}”: {exc}. "
+            "Try SIMBAD or enter coordinates manually."
+        ) from exc
+    if result is None or len(result) == 0:
+        raise TargetResolutionError(f"NED found no target named “{name}”.")
+    if len(result) > 1:
+        raise TargetResolutionError(
+            f"NED returned multiple matches for “{name}”. Enter a more specific name."
+        )
+    try:
+        ra = float(result["RA(deg)"][0])
+        dec = float(result["DEC(deg)"][0])
+        if not (math.isfinite(ra) and math.isfinite(dec)):
+            raise ValueError("Non-finite coordinates")
+        coord = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise TargetResolutionError(
+            f"NED returned coordinates that could not be read for “{name}”."
+        ) from exc
+    return Target(name=name, coord=coord)
+
+
+def resolve_target(name: str, *, service: str = "SIMBAD") -> Target:
+    """Resolve a target name with SIMBAD or NED.
 
     The primary SIMBAD server is queried first; if it is unreachable or
     too slow, the mirrors in ``SIMBAD_BACKUP_SERVERS`` (the Harvard CfA
@@ -140,6 +171,11 @@ def resolve_target(name: str) -> Target:
     clean_name = name.strip()
     if not clean_name:
         raise TargetResolutionError("Enter a target name.")
+    service = service.strip().upper()
+    if service == "NED":
+        return _resolve_ned(clean_name)
+    if service != "SIMBAD":
+        raise TargetResolutionError(f"Unknown target search service: {service}.")
 
     result = _query_simbad(clean_name)
 

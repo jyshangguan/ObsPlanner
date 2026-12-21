@@ -27,7 +27,7 @@ Users should be able to:
 The first implementation should include:
 
 - A Streamlit graphical interface.
-- Target-name resolution through SIMBAD.
+- Target-name resolution through NED or SIMBAD.
 - Manual right ascension and declination input.
 - A persistent target list with add, remove, and clear actions.
 - CSV import using required `name`, `ra`, and `dec` columns.
@@ -116,10 +116,12 @@ The sidebar should offer two input modes.
 ### Resolve by name
 
 The user enters a catalog or common name such as `NGC 3783`. Resolve it through
-SIMBAD using `astroquery.simbad`, then convert the result to an Astropy
-`SkyCoord`.
+NED using `astroquery.ipac.ned` (default) or SIMBAD using
+`astroquery.simbad`, then convert the result to an Astropy `SkyCoord`.
+Pressing Enter in the target-name field or clicking the search button resolves
+the name and fills the coordinate field; adding the target is a separate action.
 
-Resolution queries astroquery's configured SIMBAD server (the CDS primary)
+SIMBAD resolution queries astroquery's configured server (the CDS primary)
 first. When that server is unreachable or too slow, the query is retried
 automatically against known mirror sites — currently the Harvard CfA mirror,
 `https://simbad.cfa.harvard.edu/` — and the mirror that answered stays in
@@ -327,7 +329,7 @@ The app should handle these cases without an unhandled exception:
 
 - Empty or malformed coordinates.
 - Unknown target name.
-- SIMBAD or network failure.
+- NED, SIMBAD, or network failure.
 - Invalid observatory data.
 - Target never rises or is circumpolar.
 - No astronomical night at the selected location and date.
@@ -349,7 +351,7 @@ Add focused unit tests for:
 - Detecting contiguous observing windows.
 - A known target/site/date sanity check.
 
-Mock external SIMBAD queries so the automated test suite does not require
+Mock external NED and SIMBAD queries so the automated test suite does not require
 network access.
 
 ## Documentation
@@ -560,8 +562,8 @@ exposed to the local network.
 - Do not open arbitrary external URLs inside the privileged application
   window.
 - Open documentation or external links in the user's normal browser.
-- Keep SIMBAD as the only expected external network dependency in the minimal
-  desktop release.
+- Keep NED and SIMBAD as the expected target-resolution network dependencies
+  in the minimal desktop release.
 
 The application should remain usable with manual coordinates when offline.
 
@@ -590,7 +592,7 @@ Add three levels of testing:
    - Render combined and separate visibility plots.
    - Close and reopen the application without orphan processes or stale ports.
 
-Automated tests should continue to run without SIMBAD network access.
+Automated tests should continue to run without NED or SIMBAD network access.
 
 ### Desktop implementation phases
 
@@ -610,7 +612,7 @@ Automated tests should continue to run without SIMBAD network access.
 - Build `dist/ObsPlanner.app`.
 - Test the bundle without an activated Conda environment.
 - Resolve missing hidden imports and package-data issues.
-- Verify startup, plotting, CSV import, SIMBAD access, and clean shutdown.
+- Verify startup, plotting, CSV import, NED and SIMBAD access, and clean shutdown.
 
 #### Phase 3: distributable macOS release
 
@@ -638,7 +640,7 @@ The first macOS desktop milestone is complete when:
 2. It runs on a clean compatible Mac without Conda or Python installed.
 3. The native window displays the complete Streamlit interface.
 4. Manual target entry and CSV import work offline.
-5. SIMBAD target resolution works when network access is available.
+5. Target resolution through NED and SIMBAD works when network access is available.
 6. Combined and separate target plots behave like the browser version.
 7. Observatory data and time-zone handling work from bundled resources.
 8. Only a loopback Streamlit server is opened.

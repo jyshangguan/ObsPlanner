@@ -287,8 +287,14 @@ def observatory_catalog():
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def cached_resolve_target(name: str):
-    return resolve_target(name)
+def cached_resolve_target(name: str, service: str):
+    return resolve_target(name, service=service)
+
+
+def request_target_search() -> None:
+    # Form callbacks run before the next script run, allowing the search
+    # to update the coordinates before their input widget is instantiated.
+    st.session_state.target_search_requested = True
 
 
 def _target_cache_key(target: Target):
@@ -748,38 +754,57 @@ with st.sidebar:
     )
 
     if add_mode == "One by one":
-        name_column, resolve_column = st.columns([5, 1], vertical_alignment="bottom")
-        with name_column:
-            target_name = st.text_input(
-                "Target name", value="", key="target_name_input"
-            )
-        with resolve_column:
-            resolve_name = st.button(
-                "🔍",
-                help="Resolve this target name with SIMBAD",
-                width="stretch",
-            )
-        if resolve_name:
+        search_error = None
+        if st.session_state.pop("target_search_requested", False):
+            target_name = st.session_state.target_name_input.strip()
+            service = st.session_state.target_search_service
             try:
-                with st.spinner(f"Resolving {target_name} with SIMBAD…"):
-                    resolved_target = cached_resolve_target(target_name)
+                with st.spinner(f"Resolving {target_name} with {service}…"):
+                    resolved_target = cached_resolve_target(target_name, service)
                 st.session_state.target_coordinates_input = (
                     f"{resolved_target.coord.icrs.ra.deg:.6f}, "
                     f"{resolved_target.coord.icrs.dec.deg:+.6f}"
                 )
             except TargetResolutionError as exc:
-                st.error(str(exc))
+                st.session_state.target_coordinates_input = ""
+                search_error = str(exc)
 
-        coordinate_text = st.text_input(
-            "Coordinates (RA, Dec)",
-            value="",
-            key="target_coordinates_input",
-            help=(
-                "Use sexagesimal RA and Dec or decimal degrees, separated "
-                "by a comma."
-            ),
-        )
-        if st.button("Add target", width="stretch"):
+        with st.form("target_entry", border=False, enter_to_submit=True):
+            st.radio(
+                "Search database",
+                ("NED", "SIMBAD"),
+                horizontal=True,
+                key="target_search_service",
+                help="NED specializes in extragalactic objects; SIMBAD also covers stars.",
+            )
+            name_column, resolve_column = st.columns(
+                [5, 1], vertical_alignment="bottom"
+            )
+            with name_column:
+                target_name = st.text_input(
+                    "Target name", value="", key="target_name_input"
+                )
+            with resolve_column:
+                # The first submit button receives Enter from the form.
+                st.form_submit_button(
+                    "🔍",
+                    help="Search for the target name (Enter)",
+                    on_click=request_target_search,
+                    width="stretch",
+                )
+            if search_error:
+                st.error(search_error)
+            coordinate_text = st.text_input(
+                "Coordinates (RA, Dec)",
+                value="",
+                key="target_coordinates_input",
+                help=(
+                    "Use sexagesimal RA and Dec or decimal degrees, separated "
+                    "by a comma."
+                ),
+            )
+            add_target = st.form_submit_button("Add target", width="stretch")
+        if add_target:
             try:
                 new_target = parse_coordinate_pair(coordinate_text, target_name)
                 added, skipped = add_targets([new_target])

@@ -1,7 +1,7 @@
 # ObsPlanner
 
 ObsPlanner is a small Streamlit application for planning astronomical
-observations. Search for a target with SIMBAD or enter coordinates, choose an
+observations. Search for a target with NED or SIMBAD, or enter coordinates, choose an
 observatory and date, and inspect the target's altitude, airmass, and useful
 observing windows.
 
@@ -10,7 +10,8 @@ other major observing sites around the world.
 
 ## Download
 
-The current release is **ObsPlanner 0.2.3**.
+The source version is **ObsPlanner 0.2.4**, which adds NED name resolution
+and Enter-to-search. The published macOS ZIP release is **0.2.3**.
 
 [Download ObsPlanner 0.2.3 for macOS (Apple Silicon, ZIP)](https://github.com/jyshangguan/ObsPlanner/releases/download/v0.2.3/ObsPlanner-0.2.3-macOS-arm64.zip)
 
@@ -25,7 +26,9 @@ run it.
 
 ## Features
 
-- SIMBAD target-name resolution with automatic fallback to the Harvard
+- Target-name resolution with NED (default) or SIMBAD; press Enter or click the
+  search button to look up coordinates
+- SIMBAD automatic fallback to the Harvard
   CfA mirror (https://simbad.cfa.harvard.edu/) when the primary CDS
   server is unreachable or too slow
 - Sexagesimal or decimal manual coordinates
@@ -103,7 +106,12 @@ Dec: -37:44:20
 Right ascension is interpreted as hours in sexagesimal mode; declination is in
 degrees. Decimal mode interprets both fields as degrees.
 
-Name resolution queries the primary SIMBAD server in Strasbourg first. If it
+Select **NED** (default, for extragalactic objects) or **SIMBAD** (including
+stars), enter a target name, and press Enter or click the search button.
+The search fills the coordinates; click **Add target** to include it in the
+observing list. Manual coordinate entry remains available without a search.
+
+SIMBAD name resolution queries the primary server in Strasbourg first. If it
 is unreachable (or answers too slowly), ObsPlanner automatically retries
 against the Harvard CfA mirror at https://simbad.cfa.harvard.edu/ and keeps
 using whichever mirror answered. Mirror switching needs
@@ -243,7 +251,7 @@ local time and still applies the Sun-altitude constraint.
 pytest
 ```
 
-External SIMBAD access is not required by the tests.
+External NED or SIMBAD access is not required by the tests.
 
 ## Notes
 

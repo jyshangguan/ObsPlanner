@@ -168,3 +168,51 @@ def test_simbad_client_can_switch_to_harvard_mirror():
         assert resolver.Simbad.server == BACKUP_SERVER
     finally:
         resolver._set_simbad_server(previous)
+
+
+def test_resolve_target_with_ned(monkeypatch, install_simbad_stub):
+    simbad = install_simbad_stub()
+    calls = []
+
+    def query(name):
+        calls.append(name)
+        return Table({"RA(deg)": [174.75712], "DEC(deg)": [-37.73861]})
+
+    monkeypatch.setattr(resolver.Ned, "query_object", query)
+    target = resolve_target(" NGC 3783 ", service="NED")
+    assert calls == ["NGC 3783"]
+    assert not simbad.attempts
+    assert target.name == "NGC 3783"
+    assert target.coord.ra.deg == pytest.approx(174.75712)
+    assert target.coord.dec.deg == pytest.approx(-37.73861)
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (Table({"RA(deg)": [], "DEC(deg)": []}), "found no target"),
+        (Table({"RA(deg)": [1, 2], "DEC(deg)": [3, 4]}), "multiple matches"),
+        (Table({"RA(deg)": [float("nan")], "DEC(deg)": [3]}), "could not be read"),
+        (Table({"Object Name": ["NGC 3783"]}), "could not be read"),
+    ],
+)
+def test_ned_invalid_results(monkeypatch, result, message):
+    monkeypatch.setattr(resolver.Ned, "query_object", lambda name: result)
+    with pytest.raises(TargetResolutionError, match=message):
+        resolve_target("NGC 3783", service="NED")
+
+
+def test_ned_network_failure(monkeypatch):
+    def query(name):
+        raise ConnectionError("unavailable")
+
+    monkeypatch.setattr(resolver.Ned, "query_object", query)
+    with pytest.raises(TargetResolutionError, match="NED search failed"):
+        resolve_target("NGC 3783", service="NED")
+
+
+def test_ned_timeout(monkeypatch):
+    monkeypatch.setattr(resolver, "NED_QUERY_TIMEOUT", 0.01)
+    monkeypatch.setattr(resolver.Ned, "query_object", lambda name: time.sleep(0.2))
+    with pytest.raises(TargetResolutionError, match="no reply within"):
+        resolve_target("NGC 3783", service="NED")

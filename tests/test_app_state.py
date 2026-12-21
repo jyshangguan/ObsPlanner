@@ -4,10 +4,69 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
+from astropy.table import Table
+
+from obsplanner.targets import resolver
 
 
 def _element(elements, label):
     return next(element for element in elements if element.label == label)
+
+
+def test_search_database_and_add_resolved_target(monkeypatch):
+    calls = []
+
+    def query(name):
+        calls.append(name)
+        return Table({"RA(deg)": [174.75712], "DEC(deg)": [-37.73861]})
+
+    monkeypatch.setattr(resolver.Ned, "query_object", query)
+    monkeypatch.setattr(
+        resolver.Simbad, "query_object",
+        lambda name: Table({"ra": [175.0], "dec": [-38.0]}),
+    )
+    app = AppTest.from_file("app.py").run(timeout=30)
+    assert _element(app.radio, "Search database").value == "NED"
+    name_field = _element(app.text_input, "Target name")
+    form_buttons = [
+        button for button in app.button if button.form_id == name_field.form_id
+    ]
+    # Streamlit invokes the first submit button when Enter is pressed.
+    assert [button.label for button in form_buttons] == ["🔍", "Add target"]
+    assert form_buttons[0].proto.is_form_submitter
+    _element(app.text_input, "Target name").set_value("NGC 3783")
+    _element(app.button, "🔍").click().run(timeout=30)
+    assert calls == ["NGC 3783"]
+    assert _element(app.text_input, "Coordinates (RA, Dec)").value == (
+        "174.757120, -37.738610"
+    )
+    assert not app.session_state["targets"]
+
+    # The cache must be independent for each database, even for the same name.
+    _element(app.radio, "Search database").set_value("SIMBAD")
+    _element(app.button, "🔍").click().run(timeout=30)
+    assert _element(app.text_input, "Coordinates (RA, Dec)").value == (
+        "175.000000, -38.000000"
+    )
+    _element(app.button, "Add target").click().run(timeout=30)
+    assert app.session_state["targets"][0].name == "NGC 3783"
+    assert app.session_state["targets"][0].coord.ra.deg == 175.0
+    assert not app.exception
+
+
+def test_failed_target_search_clears_previous_coordinates(monkeypatch):
+    monkeypatch.setattr(
+        resolver.Ned, "query_object",
+        lambda name: Table({"RA(deg)": [], "DEC(deg)": []}),
+    )
+    app = AppTest.from_file("app.py").run(timeout=30)
+    _element(app.text_input, "Target name").set_value("Invalid object")
+    _element(app.text_input, "Coordinates (RA, Dec)").set_value("10, +20")
+    _element(app.button, "🔍").click().run(timeout=30)
+    assert "NED found no target" in app.error[0].value
+    assert _element(app.text_input, "Coordinates (RA, Dec)").value == ""
+    assert not app.session_state["targets"]
+    assert not app.exception
 
 
 def _run_target_editor(app, changes, button=None):
