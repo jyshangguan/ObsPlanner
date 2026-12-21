@@ -116,7 +116,7 @@ The sidebar should offer two input modes.
 ### Resolve by name
 
 The user enters a catalog or common name such as `NGC 3783`. Resolve it through
-NED using `astroquery.ipac.ned` (default) or SIMBAD using
+NED using its ObjectLookup JSON API (default) or SIMBAD using
 `astroquery.simbad`, then convert the result to an Astropy `SkyCoord`.
 Pressing Enter in the target-name field or clicking the search button resolves
 the name and fills the coordinate field; adding the target is a separate action.

@@ -1,5 +1,8 @@
+import io
+import json
 import time
 import types
+from urllib.parse import parse_qs, urlsplit
 
 import astropy.units as u
 import pytest
@@ -170,49 +173,77 @@ def test_simbad_client_can_switch_to_harvard_mirror():
         resolver._set_simbad_server(previous)
 
 
-def test_resolve_target_with_ned(monkeypatch, install_simbad_stub):
+def _ned_result(ra=174.7571325, dec=-37.7386108):
+    return {
+        "StatusCode": 100,
+        "ResultCode": 3,
+        "Preferred": {"Name": "NGC 3783", "Position": {"RA": ra, "Dec": dec}},
+    }
+
+
+@pytest.mark.parametrize("name", ["NGC3783", "NGC 3783", "SDSS J123456.78+123456.7"])
+def test_resolve_target_with_ned(monkeypatch, install_simbad_stub, name):
     simbad = install_simbad_stub()
     calls = []
 
-    def query(name):
-        calls.append(name)
-        return Table({"RA(deg)": [174.75712], "DEC(deg)": [-37.73861]})
+    def query(request, timeout=None):
+        url = urlsplit(request.full_url)
+        assert url.netloc == "ned.ipac.caltech.edu"
+        assert url.path == "/srs/ObjectLookup"
+        assert timeout == resolver.NED_QUERY_TIMEOUT
+        calls.append(parse_qs(url.query)["name"][0])
+        return io.BytesIO(json.dumps(_ned_result()).encode())
 
-    monkeypatch.setattr(resolver.Ned, "query_object", query)
-    target = resolve_target(" NGC 3783 ", service="NED")
-    assert calls == ["NGC 3783"]
+    monkeypatch.setattr(resolver, "urlopen", query)
+    target = resolve_target(f" {name} ", service="NED")
+    assert calls == [name]
     assert not simbad.attempts
-    assert target.name == "NGC 3783"
-    assert target.coord.ra.deg == pytest.approx(174.75712)
-    assert target.coord.dec.deg == pytest.approx(-37.73861)
+    assert target.name == name
+    assert target.coord.ra.deg == pytest.approx(174.7571325)
+    assert target.coord.dec.deg == pytest.approx(-37.7386108)
 
 
 @pytest.mark.parametrize(
     ("result", "message"),
     [
-        (Table({"RA(deg)": [], "DEC(deg)": []}), "found no target"),
-        (Table({"RA(deg)": [1, 2], "DEC(deg)": [3, 4]}), "multiple matches"),
-        (Table({"RA(deg)": [float("nan")], "DEC(deg)": [3]}), "could not be read"),
-        (Table({"Object Name": ["NGC 3783"]}), "could not be read"),
+        ({"StatusCode": 100, "ResultCode": 0}, "found no target"),
+        ({"StatusCode": 100, "ResultCode": 2}, "found no target"),
+        ({"StatusCode": 100, "ResultCode": 1}, "multiple matches"),
+        (_ned_result(ra=float("nan")), "could not be read"),
+        (_ned_result(ra=-5), "could not be read"),
+        (_ned_result(dec=100), "could not be read"),
+        ({"StatusCode": 100, "ResultCode": 3}, "could not be read"),
+        ({"StatusCode": 500}, "unsuccessful response"),
+        ({"StatusCode": 100, "ResultCode": 8}, "unexpected result"),
+        ([], "unsuccessful response"),
     ],
 )
 def test_ned_invalid_results(monkeypatch, result, message):
-    monkeypatch.setattr(resolver.Ned, "query_object", lambda name: result)
+    monkeypatch.setattr(resolver, "_query_ned", lambda name: result)
     with pytest.raises(TargetResolutionError, match=message):
         resolve_target("NGC 3783", service="NED")
+
+
+def test_ned_html_error_response(monkeypatch):
+    monkeypatch.setattr(
+        resolver, "urlopen",
+        lambda *args, **kwargs: io.BytesIO(b"<!DOCTYPE HTML><html>503</html>"),
+    )
+    with pytest.raises(TargetResolutionError, match="invalid response"):
+        resolve_target("NGC3783", service="NED")
 
 
 def test_ned_network_failure(monkeypatch):
     def query(name):
         raise ConnectionError("unavailable")
 
-    monkeypatch.setattr(resolver.Ned, "query_object", query)
+    monkeypatch.setattr(resolver, "_query_ned", query)
     with pytest.raises(TargetResolutionError, match="NED search failed"):
         resolve_target("NGC 3783", service="NED")
 
 
 def test_ned_timeout(monkeypatch):
     monkeypatch.setattr(resolver, "NED_QUERY_TIMEOUT", 0.01)
-    monkeypatch.setattr(resolver.Ned, "query_object", lambda name: time.sleep(0.2))
+    monkeypatch.setattr(resolver, "_query_ned", lambda name: time.sleep(0.2))
     with pytest.raises(TargetResolutionError, match="no reply within"):
         resolve_target("NGC 3783", service="NED")

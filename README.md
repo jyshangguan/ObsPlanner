@@ -10,8 +10,9 @@ other major observing sites around the world.
 
 ## Download
 
-The source version is **ObsPlanner 0.2.4**, which adds NED name resolution,
-Enter-to-search, and improved update checking.
+The source version is **ObsPlanner 0.2.5**, which fixes NED name resolution
+by using its ObjectLookup API, and retains Enter-to-search and improved
+update checking.
 
 [Download the latest published ObsPlanner release for macOS (Apple Silicon, ZIP)](https://github.com/jyshangguan/ObsPlanner/releases/latest)
 
@@ -108,6 +109,8 @@ degrees. Decimal mode interprets both fields as degrees.
 
 Select **NED** (default, for extragalactic objects) or **SIMBAD** (including
 stars), enter a target name, and press Enter or click the search button.
+NED searches use its dedicated ObjectLookup JSON API, supporting compact
+names such as `NGC3783` as well as `NGC 3783`.
 The search fills the coordinates; click **Add target** to include it in the
 observing list. Manual coordinate entry remains available without a search.
 

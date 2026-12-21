@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 import math
 import threading
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
-from astroquery.ipac.ned import Ned
 from astroquery.simbad import Simbad
 from astroquery.simbad import conf as simbad_conf
 
@@ -22,6 +24,7 @@ SIMBAD_BACKUP_SERVERS = ("simbad.cfa.harvard.edu",)
 #: hanging server would otherwise block resolution forever.
 SIMBAD_QUERY_TIMEOUT = 60.0
 NED_QUERY_TIMEOUT = 60.0
+NED_OBJECT_LOOKUP_URL = "https://ned.ipac.caltech.edu/srs/ObjectLookup"
 
 
 class TargetResolutionError(ValueError):
@@ -133,26 +136,50 @@ def _query_simbad(name: str) -> Table:
     ) from last_error
 
 
+def _query_ned(name: str) -> dict:
+    """Query NED's dedicated ObjectLookup JSON service, not the legacy CGI."""
+    request = Request(
+        f"{NED_OBJECT_LOOKUP_URL}?{urlencode({'name': name})}",
+        headers={"Accept": "application/json", "User-Agent": "ObsPlanner"},
+    )
+    with urlopen(request, timeout=NED_QUERY_TIMEOUT) as response:
+        return json.load(response)
+
+
 def _resolve_ned(name: str) -> Target:
-    """Resolve an object name using NED's equatorial J2000 coordinates."""
+    """Resolve an object name using NED's preferred equatorial coordinates."""
     try:
-        result = _run_with_timeout(lambda: Ned.query_object(name), NED_QUERY_TIMEOUT)
+        result = _run_with_timeout(lambda: _query_ned(name), NED_QUERY_TIMEOUT)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise TargetResolutionError(
+            f"NED returned an invalid response for “{name}”. "
+            "The service may be temporarily unavailable; try again later."
+        ) from exc
     except Exception as exc:
         raise TargetResolutionError(
             f"NED search failed for “{name}”: {exc}. "
             "Try SIMBAD or enter coordinates manually."
         ) from exc
-    if result is None or len(result) == 0:
+    if not isinstance(result, dict) or result.get("StatusCode") != 100:
+        raise TargetResolutionError(
+            f"NED returned an unsuccessful response for “{name}”. "
+            "Try again later or enter coordinates manually."
+        )
+    code = result.get("ResultCode")
+    if code in (0, 2):
         raise TargetResolutionError(f"NED found no target named “{name}”.")
-    if len(result) > 1:
+    if code == 1:
         raise TargetResolutionError(
             f"NED returned multiple matches for “{name}”. Enter a more specific name."
         )
+    if code != 3:
+        raise TargetResolutionError(f"NED returned an unexpected result for “{name}”.")
     try:
-        ra = float(result["RA(deg)"][0])
-        dec = float(result["DEC(deg)"][0])
-        if not (math.isfinite(ra) and math.isfinite(dec)):
-            raise ValueError("Non-finite coordinates")
+        position = result["Preferred"]["Position"]
+        ra = float(position["RA"])
+        dec = float(position["Dec"])
+        if not (math.isfinite(ra) and 0 <= ra < 360 and math.isfinite(dec)):
+            raise ValueError("Invalid coordinates")
         coord = SkyCoord(ra=ra * u.deg, dec=dec * u.deg, frame="icrs")
     except (KeyError, TypeError, ValueError) as exc:
         raise TargetResolutionError(

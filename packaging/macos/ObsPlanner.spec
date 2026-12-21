@@ -25,7 +25,7 @@ datas += collect_data_files(
 )
 datas += collect_data_files(
     "astroquery",
-    includes=["CITATION", "simbad/data/*.json", "ipac/ned/data/*.json"],
+    includes=["CITATION", "simbad/data/*.json"],
 )
 datas += collect_data_files(
     "pyvo",
@@ -131,12 +131,12 @@ application = BUNDLE(
     name="ObsPlanner.app",
     icon=str(project_root / "assets" / "ObsPlanner.icns"),
     bundle_identifier="com.jyshangguan.obsplanner",
-    version="0.2.4",
+    version="0.2.5",
     info_plist={
         "CFBundleDisplayName": "ObsPlanner",
         "CFBundleName": "ObsPlanner",
-        "CFBundleShortVersionString": "0.2.4",
-        "CFBundleVersion": "12",
+        "CFBundleShortVersionString": "0.2.5",
+        "CFBundleVersion": "13",
         "LSMinimumSystemVersion": "12.0",
         "NSHighResolutionCapable": True,
         "NSHumanReadableCopyright": "Copyright © 2026 ObsPlanner contributors",

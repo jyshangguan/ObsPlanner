@@ -18,9 +18,11 @@ def test_search_database_and_add_resolved_target(monkeypatch):
 
     def query(name):
         calls.append(name)
-        return Table({"RA(deg)": [174.75712], "DEC(deg)": [-37.73861]})
+        return {"StatusCode": 100, "ResultCode": 3, "Preferred": {
+            "Position": {"RA": 174.75712, "Dec": -37.73861}
+        }}
 
-    monkeypatch.setattr(resolver.Ned, "query_object", query)
+    monkeypatch.setattr(resolver, "_query_ned", query)
     monkeypatch.setattr(
         resolver.Simbad, "query_object",
         lambda name: Table({"ra": [175.0], "dec": [-38.0]}),
@@ -56,8 +58,8 @@ def test_search_database_and_add_resolved_target(monkeypatch):
 
 def test_failed_target_search_clears_previous_coordinates(monkeypatch):
     monkeypatch.setattr(
-        resolver.Ned, "query_object",
-        lambda name: Table({"RA(deg)": [], "DEC(deg)": []}),
+        resolver, "_query_ned",
+        lambda name: {"StatusCode": 100, "ResultCode": 2},
     )
     app = AppTest.from_file("app.py").run(timeout=30)
     _element(app.text_input, "Target name").set_value("Invalid object")
