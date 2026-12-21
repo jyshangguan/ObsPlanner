@@ -629,6 +629,20 @@ def _format_release_size(size_bytes: int | None) -> str:
     return f" · {size_bytes / 1_000_000:.0f} MB"
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_latest_release():
+    return app_updater.fetch_latest_release()
+
+
+def _show_update_rate_limit(retry_at: float) -> None:
+    retry_time = datetime.fromtimestamp(retry_at).strftime("%H:%M")
+    st.warning(
+        "GitHub's update API rate limit has been reached. "
+        f"Try again after {retry_time} (local time)."
+    )
+    st.markdown(f"[Download the latest release manually]({app_updater.RELEASE_PAGE_URL})")
+
+
 def _render_update_controls() -> None:
     """Offer a self-upgrade when running as a frozen macOS app."""
     if not app_updater.is_updatable_app():
@@ -647,13 +661,24 @@ def _render_update_controls() -> None:
         ),
     )
     if "obs_pending_update" not in st.session_state:
-        if st.button("Check for updates", width="stretch"):
+        retry_at = st.session_state.get("update_retry_at", 0)
+        limited = datetime.now().timestamp() < retry_at
+        if limited:
+            _show_update_rate_limit(retry_at)
+        if st.button("Check for updates", width="stretch") and not limited:
             try:
                 with st.spinner("Checking GitHub releases…"):
-                    release = app_updater.fetch_latest_release()
+                    release = cached_latest_release()
                 update = app_updater.find_update(release, running_version)
+            except app_updater.ReleaseRateLimitError as exc:
+                st.session_state.update_retry_at = exc.retry_at
+                _show_update_rate_limit(exc.retry_at)
+                return
             except (OSError, ValueError) as exc:
                 st.warning(f"Could not check for updates: {exc}")
+                st.markdown(
+                    f"[Download the latest release manually]({app_updater.RELEASE_PAGE_URL})"
+                )
                 return
             if update is None:
                 st.success(f"ObsPlanner {running_version} is up to date.")

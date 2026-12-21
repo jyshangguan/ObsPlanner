@@ -5,6 +5,7 @@ import threading
 import time
 import zipfile
 from pathlib import Path
+from urllib.error import HTTPError
 
 import pytest
 
@@ -120,6 +121,8 @@ def test_fetch_latest_release_parses_the_github_response(monkeypatch):
     captured = {}
 
     def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/obsplanner-update.json"):
+            raise HTTPError(request.full_url, 404, "Not found", {}, None)
         captured["url"] = request.full_url
         captured["accept"] = request.headers.get("Accept")
         captured["agent"] = request.headers.get("User-agent")
@@ -135,6 +138,58 @@ def test_fetch_latest_release_parses_the_github_response(monkeypatch):
     )
     assert captured["accept"] == "application/vnd.github+json"
     assert captured["agent"]
+
+
+def test_latest_release_manifest_avoids_rest_api(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return _FakeResponse(json.dumps(RELEASE_FIXTURE).encode("utf-8"))
+
+    monkeypatch.setattr(updater, "urlopen", fake_urlopen)
+    assert updater.fetch_latest_release() == RELEASE_FIXTURE
+    assert calls == [
+        "https://github.com/jyshangguan/ObsPlanner/releases/latest/download/"
+        "obsplanner-update.json"
+    ]
+
+
+def test_manifest_without_digest_is_not_accepted(monkeypatch):
+    manifest = json.loads(json.dumps(RELEASE_FIXTURE))
+    manifest["assets"][0].pop("digest")
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        payload = manifest if len(calls) == 1 else RELEASE_FIXTURE
+        return _FakeResponse(json.dumps(payload).encode("utf-8"))
+
+    monkeypatch.setattr(updater, "urlopen", fake_urlopen)
+    assert updater.fetch_latest_release() == RELEASE_FIXTURE
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("code", "headers", "expected_delay"),
+    [
+        (403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1600"}, 600),
+        (429, {"Retry-After": "120"}, 120),
+        (403, {}, 60),
+    ],
+)
+def test_release_rate_limit_returns_retry_time(monkeypatch, code, headers, expected_delay):
+    monkeypatch.setattr(updater.time, "time", lambda: 1000.0)
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith("/obsplanner-update.json"):
+            raise HTTPError(request.full_url, 404, "Not found", {}, None)
+        raise HTTPError(request.full_url, code, "rate limit exceeded", headers, None)
+
+    monkeypatch.setattr(updater, "urlopen", fake_urlopen)
+    with pytest.raises(updater.ReleaseRateLimitError) as error:
+        updater.fetch_latest_release()
+    assert error.value.retry_at == 1000 + expected_delay
 
 
 def test_download_file_verifies_size_and_digest(tmp_path):

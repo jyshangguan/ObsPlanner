@@ -10,10 +10,10 @@ other major observing sites around the world.
 
 ## Download
 
-The source version is **ObsPlanner 0.2.4**, which adds NED name resolution
-and Enter-to-search. The published macOS ZIP release is **0.2.3**.
+The source version is **ObsPlanner 0.2.4**, which adds NED name resolution,
+Enter-to-search, and improved update checking.
 
-[Download ObsPlanner 0.2.3 for macOS (Apple Silicon, ZIP)](https://github.com/jyshangguan/ObsPlanner/releases/download/v0.2.3/ObsPlanner-0.2.3-macOS-arm64.zip)
+[Download the latest published ObsPlanner release for macOS (Apple Silicon, ZIP)](https://github.com/jyshangguan/ObsPlanner/releases/latest)
 
 The macOS application is self-contained: Conda, Python, and the source
 repository are not required. Extract the ZIP, move `ObsPlanner.app` to
@@ -223,9 +223,17 @@ restarts into the new version. The previous bundle is kept beside the app as
 running version. Self-update requires the app to run from an `.app` bundle
 and is hidden in source checkouts.
 
-Publishing a release that the updater can find: push a tag `vX.Y.Z`, attach
-the built ZIP named `ObsPlanner-X.Y.Z-macOS-arm64.zip`, and publish it as
-the latest release. The download cache lives in the user's cache directory
+To publish a release, create its checksum manifest alongside the built ZIP:
+
+```bash
+python packaging/macos/create_update_manifest.py dist/ObsPlanner-X.Y.Z-macOS-arm64.zip
+```
+
+Push the tag `vX.Y.Z`, attach both the ZIP and `obsplanner-update.json`,
+and publish it as the latest release. The updater checks the public manifest
+first to avoid GitHub's REST API rate limits; older releases without a manifest
+are checked via the API, with a manual download link on failure.
+The download cache lives in the user's cache directory
 (`~/Library/Caches/ObsPlanner/updates` on macOS).
 
 ## Time and constraints

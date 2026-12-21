@@ -32,12 +32,15 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Callable
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .paths import is_frozen
 
 RELEASE_REPO = "jyshangguan/ObsPlanner"
 RELEASE_TIMEOUT_SECONDS = 15.0
+RELEASE_MANIFEST_NAME = "obsplanner-update.json"
+RELEASE_PAGE_URL = f"https://github.com/{RELEASE_REPO}/releases/latest"
 DOWNLOAD_CHUNK_BYTES = 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60.0
 REQUEST_FILENAME = "update-request.json"
@@ -68,6 +71,14 @@ class UpdateRequest:
     zip_path: str
     app_path: str
     target_version: str
+
+
+class ReleaseRateLimitError(OSError):
+    """GitHub refused a release check until the indicated Unix time."""
+
+    def __init__(self, retry_at: float):
+        super().__init__("GitHub's release API rate limit has been reached.")
+        self.retry_at = retry_at
 
 
 # ---------------------------------------------------------------------------
@@ -110,16 +121,7 @@ def current_version() -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def fetch_latest_release(
-    repo: str = RELEASE_REPO,
-    *,
-    timeout: float = RELEASE_TIMEOUT_SECONDS,
-) -> dict:
-    """Fetch the latest GitHub release description as a dictionary.
-
-    Network and HTTP errors propagate to the caller.
-    """
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
+def _fetch_release_json(url: str, timeout: float) -> dict:
     request = Request(
         url,
         headers={
@@ -129,6 +131,75 @@ def fetch_latest_release(
     )
     with urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
+
+
+def _validate_release_manifest(release: dict, repo: str) -> None:
+    """A manifest must identify its own release ZIP with a SHA-256 digest."""
+    if not isinstance(release, dict):
+        raise ValueError("Invalid release manifest")
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"v\d+(?:\.\d+)+", tag):
+        raise ValueError("Invalid manifest release tag")
+    asset_name = f"ObsPlanner-{tag[1:]}-macOS-arm64.zip"
+    asset_url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
+    assets = release.get("assets")
+    if not isinstance(assets, list) or len(assets) != 1:
+        raise ValueError("Invalid manifest asset list")
+    asset = assets[0]
+    if not isinstance(asset, dict) or (
+        asset.get("name") != asset_name
+        or asset.get("browser_download_url") != asset_url
+        or type(asset.get("size")) is not int
+        or asset["size"] <= 0
+        or not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", str(asset.get("digest")))
+    ):
+        raise ValueError("Invalid manifest asset metadata")
+
+
+def _rate_limit_retry_at(error: HTTPError) -> float | None:
+    headers = error.headers or {}
+    remaining = headers.get("X-RateLimit-Remaining")
+    retry_after = headers.get("Retry-After")
+    if error.code != 429 and not (
+        error.code == 403
+        and (remaining == "0" or retry_after or "rate limit" in str(error).lower())
+    ):
+        return None
+    now = time.time()
+    deadlines = [now + 60]
+    if retry_after and retry_after.isdigit():
+        deadlines.append(now + int(retry_after))
+    reset = headers.get("X-RateLimit-Reset")
+    if remaining == "0" and reset and reset.isdigit():
+        deadlines.append(float(reset))
+    return max(deadlines)
+
+
+def fetch_latest_release(
+    repo: str = RELEASE_REPO,
+    *,
+    timeout: float = RELEASE_TIMEOUT_SECONDS,
+) -> dict:
+    """Prefer a public release asset; use the REST API for legacy releases."""
+    manifest_url = (
+        f"https://github.com/{repo}/releases/latest/download/{RELEASE_MANIFEST_NAME}"
+    )
+    try:
+        release = _fetch_release_json(manifest_url, timeout)
+        _validate_release_manifest(release, repo)
+        return release
+    except (OSError, ValueError) as exc:
+        LOGGER.debug("Release manifest unavailable; trying GitHub REST API: %s", exc)
+
+    try:
+        return _fetch_release_json(
+            f"https://api.github.com/repos/{repo}/releases/latest", timeout
+        )
+    except HTTPError as exc:
+        retry_at = _rate_limit_retry_at(exc)
+        if retry_at is not None:
+            raise ReleaseRateLimitError(retry_at) from exc
+        raise
 
 
 def find_update(release: dict, current: str) -> UpdateInfo | None:
